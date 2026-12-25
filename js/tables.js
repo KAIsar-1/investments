@@ -23,7 +23,7 @@ export function parseTables({ deals = [], settings = [], watch = [], prices = []
   for (let i = head + 1; head >= 0 && i < settings.length; i++) {
     const name = text(settings[i][0]);
     if (!name || name === 'ИТОГО') break;
-    cash.push({ broker: name, now: number(settings[i][4]) ?? 0 });
+    cash.push({ row: i + 4, broker: name, now: number(settings[i][4]) ?? 0 });
   }
 
   const goals = new Map();
@@ -32,7 +32,8 @@ export function parseTables({ deals = [], settings = [], watch = [], prices = []
     if (!t) return;
     const item = { row: i + 5, ticker: t, name: text(r[1]) || t, price: number(r[3]), month: number(r[4]), fromMax: number(r[7]), pe: number(r[8]), goal: number(r[10]), note: text(r[12]) };
     const old = goals.get(t); // один тикер в списке дважды: берём строку, где задана цель
-    if (!old || (old.goal === null && item.goal !== null)) goals.set(t, item);
+    const best = !old || (old.goal === null && item.goal !== null) ? item : old;
+    goals.set(t, { ...best, rows: [...(old?.rows ?? []), item.row] });
   });
 
   const heads = (prices[0] ?? []).slice(1).map(text), rows = prices.slice(4).filter((r) => number(r[0]) !== null);

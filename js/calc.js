@@ -157,9 +157,13 @@ export function summarize(data, today) {
     const net = p.realized + p.dividends - p.costs;
     return { ...p, partial: p.qty > 0, net, pct: p.soldCost ? net / p.soldCost : 0, days: p.exit - p.first };
   }).sort((a, b) => b.exit - a.exit);
-  return { open, closed, value, cash, assets: value + cash, parts, total, day, dayPct: value - day ? day / (value - day) : 0, xirr: xirr(deals, value, today),
+  return { open, closed, value, cash, cashBy: settings.cash.filter((c) => Math.abs(c.now) >= 0.005), assets: value + cash, parts, total, day, dayPct: value - day ? day / (value - day) : 0, xirr: xirr(deals, value, today),
     history, versus: history.benchProfit === null ? null : total - history.benchProfit, returns: monthlyReturns(history.points), oversold: all.filter((p) => p.oversold).map((p) => p.ticker) };
 }
+
+/** Данные одного брокера; 'all' — без отбора. Цены и список наблюдения общие. */
+export const forBroker = (data, broker) => (broker === 'all' ? data : { ...data, deals: data.deals.filter((d) => d.broker === broker), settings: { ...data.settings, cash: data.settings.cash.filter((c) => c.broker === broker) } });
+export const brokersOf = (data) => [...new Set([...data.settings.cash.map((c) => c.broker), ...data.deals.map((d) => d.broker)])].filter(Boolean);
 
 /** Риск бумаги по недельным ценам: изменения, годовая волатильность за полгода, просадка от максимума за год. */
 export function riskOf(values, dates) {

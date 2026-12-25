@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPositions, buildHistory, monthlyReturns, priceSeries, summarize, xirr, toSerial, toIso } from '../js/calc.js';
+import { buildPositions, buildHistory, monthlyReturns, priceSeries, summarize, xirr, toSerial, toIso, forBroker, brokersOf } from '../js/calc.js';
 import { parseTables } from '../js/tables.js';
 import { createSheets, dealCells } from '../js/sheets.js';
 import { createDemoSheets } from '../js/demo.js';
 import { checkDeal } from '../ui/deal-form.js';
 import { split } from '../ui/home.js';
+import { compare } from '../ui/lists.js';
+import { checkWatch } from '../ui/watch-form.js';
+import { checkSettings } from '../ui/settings.js';
 import { readNumber } from '../ui/dom.js';
 import { parseSheetLink } from '../js/store.js';
 
@@ -79,4 +82,46 @@ test('сделка пишется в первую свободную строк�
 });
 test('без входа запроса нет', async () => {
   await assert.rejects(createSheets({ spreadsheetId: 'x', getAccessToken: () => null, fetchImpl: () => assert.fail('запрос ушёл') }).load(), { code: 'AUTH' });
+});
+test('прибыль брокеров в сумме равна общей', async () => {
+  const data = parseTables(await createDemoSheets().load()), today = toSerial('2026-12-25'), parts = brokersOf(data).map((b) => summarize(forBroker(data, b), today)), all = summarize(data, today);
+  assert.deepEqual(brokersOf(data), ['Freedom', 'Paidax']);
+  near(parts.reduce((s, p) => s + p.total, 0), all.total, 1e-6); near(parts.reduce((s, p) => s + p.assets, 0), all.assets, 1e-6);
+});
+test('сортировка: пустые значения всегда внизу', () => {
+  assert.deepEqual([2, null, 3, 1].sort((a, b) => compare(a, b, 1)), [1, 2, 3, null]);
+  assert.deepEqual([2, null, 3, 1].sort((a, b) => compare(a, b, -1)), [3, 2, 1, null]);
+});
+test('проверка наблюдения и настроек', () => {
+  assert.deepEqual(checkWatch({ ticker: ' ko ', goal: '60,5' }, []), { item: { ticker: 'KO', goal: 60.5 } });
+  assert.ok(checkWatch({ ticker: 'KO', goal: '' }, [{ ticker: 'KO' }]).error); assert.ok(checkWatch({ ticker: '=A1', goal: '' }, []).error); assert.ok(checkWatch({ ticker: 'KO', goal: '0' }, []).error);
+  const s = { bench: 'SPY', limit: 0.4, cash: [{ row: 11, broker: 'A', now: 0.15 }, { row: 12, broker: 'B', now: -2 }] }, form = { bench: 'SPY', limit: '40', cash11: '0,15', cash12: '-2' };
+  assert.deepEqual(checkSettings(form, s), { changes: {} });
+  assert.deepEqual(checkSettings({ ...form, bench: 'qqq', limit: '35%', cash11: '120,5' }, s).changes, { bench: 'QQQ', limit: 0.35, cash: [{ row: 11, broker: 'A', now: 120.5 }] });
+  assert.ok(checkSettings({ ...form, limit: '140' }, s).error); assert.ok(checkSettings({ ...form, cash11: 'много' }, s).error);
+});
+
+/** Лист в памяти: понимает любые диапазоны вида 'Лист'!A5:K9 и запись. first — номер первой строки массива. */
+function memorySheet(rows, first) {
+  const parse = (r) => { const m = r.match(/!([A-Z])(\d+)(?::([A-Z])(\d+))?$/); return { c: m[1].charCodeAt(0) - 65, r: +m[2] - first, c2: (m[3] ?? m[1]).charCodeAt(0) - 65, r2: +(m[4] ?? m[2]) - first }; };
+  return createSheets({ spreadsheetId: 'x', getAccessToken: () => 't', fetchImpl: async (url, { method, body }) => {
+    if (method === 'POST') { for (const { range, values } of JSON.parse(body).data) { const { c, r } = parse(range); rows[r] ??= []; rows[r][c] = values[0][0]; } return { ok: true, json: async () => ({}) }; }
+    const cut = (r) => { const a = parse(r), out = rows.slice(a.r, a.r2 + 1).map((x) => Array.from({ length: a.c2 - a.c + 1 }, (_, i) => x?.[a.c + i] ?? '')); return { values: out }; };
+    return { ok: true, json: async () => ({ valueRanges: new URL(url).searchParams.getAll('ranges').map(cut) }) };
+  } });
+}
+test('наблюдение: добавить, удалить вместе с повтором, вернуть; формулы не тронуты', async () => {
+  const f = 'формула', line = (t, goal = '', note = '') => [t, f, f, f, f, f, f, f, f, f, goal, f, note], rows = [line('amd'), line(''), line('AMD', 440, 'ждать'), line('KO')], sheet = memorySheet(rows, 5);
+  assert.equal(await sheet.addWatch({ ticker: 'NKE', goal: 40 }), 6); assert.deepEqual(rows[1], line('NKE', 40));
+  await assert.rejects(sheet.addWatch({ ticker: 'KO', goal: null }), { code: 'EXISTS' });
+  const item = parseTables({ watch: rows }).watch.find((w) => w.ticker === 'AMD'), saved = await sheet.removeWatch(item);
+  assert.deepEqual(item.rows, [5, 7]); assert.deepEqual([rows[0], rows[2], rows[3]], [line(''), line(''), line('KO')]);
+  await sheet.restoreWatch(saved); assert.deepEqual([rows[0], rows[2]], [line('amd'), line('AMD', 440, 'ждать')]);
+  await assert.rejects(sheet.removeWatch({ rows: [8], ticker: 'AMD' }), { code: 'MOVED' });
+});
+test('настройки: наличные пишутся с учётом движений, формулы не тронуты', async () => {
+  const rows = [['', 'Курс', 458], ['', 'Бенчмарк (тикер)', 'SPY'], ['', 'Макс. доля одной бумаги', 0.4], [], [], [], ['', 'Брокер'], ['', 'Freedom', 46338, 0.15, 0, 'F'], ['', 'Paidax', 46338, 1.17, -0.5932, 'F']], sheet = memorySheet(rows, 4);
+  await sheet.saveSettings({ bench: 'QQQ', limit: 0.35, cash: [{ row: 12, broker: 'Paidax', now: 10 }] });
+  assert.equal(rows[1][2], 'QQQ'); assert.equal(rows[2][2], 0.35); assert.deepEqual(rows[8], ['', 'Paidax', 46338, 10.5932, -0.5932, 'F']); assert.equal(rows[7][3], 0.15);
+  await assert.rejects(sheet.saveSettings({ cash: [{ row: 11, broker: 'Paidax', now: 1 }] }), { code: 'MOVED' });
 });

@@ -23,10 +23,10 @@ export function createDemoSheets() {
   const priceOn = (t, d) => { const [, a, b] = PRICES[t], k = (d - start) / (today - start), i = names.indexOf(t); return (a + (b - a) * k) * (1 + (0.05 * Math.sin(d / 23 + i) + 0.025 * Math.sin(d / 7 + i * 2)) * (t.startsWith('CURR') ? 0.2 : t.startsWith('SP') ? 0.6 : 1) * (d === today ? 0 : 1)); };
   const deals = DEALS.map(([date, t, op, q, price, fee, broker, rate]) => [toSerial(date), t, op, q || '', price, fee, 0, '', '', broker, '', rate]);
   const watch = WATCH.map(([t, name, price, month, max, pe, goal]) => [t, name, '', price, month, '', '', max, pe, '', goal, '', '']);
-  let cash = 42.5;
+  let cash = 42.5, paidax = 0, bench = 'SPY', limit = 0.4;
   return {
     async load() {
-      return { deals, watch, settings: [['', 460], ['', 'SPY'], ['', 0.4], ['', 90], ['', 252], [], ['Брокер'], ['Freedom', '', '', '', cash], ['Paidax', '', '', '', 0], ['ИТОГО']],
+      return { deals, watch, settings: [['', 460], ['', bench], ['', limit], ['', 90], ['', 252], [], ['Брокер'], ['Freedom', '', '', '', cash], ['Paidax', '', '', '', paidax], ['ИТОГО']],
         prices: [['Тикер', ...names], ['', ...names.map((t) => PRICES[t][0])], ['', ...names.map((t) => PRICES[t][2])], ['', ...names.map((t) => PRICES[t][3])], ...days.map((d) => [d, ...names.map((t) => priceOn(t, d))])] };
     },
     async addDeal(d) {
@@ -36,6 +36,14 @@ export function createDemoSheets() {
       return deals.length + 3;
     },
     async setGoal({ row, goal }) { watch[row - 5][10] = goal ?? ''; },
+    async saveSettings(s) { bench = s.bench ?? bench; limit = s.limit ?? limit; for (const c of s.cash ?? []) if (c.broker === 'Freedom') cash = c.now; else paidax = c.now; },
+    async addWatch({ ticker, goal }) {
+      const known = PRICES[ticker];
+      watch.push([ticker, known?.[0] ?? '', '', known?.[2] ?? '', '', '', '', '', '', '', goal ?? '', '', '']);
+      return watch.length + 4;
+    },
+    async removeWatch({ rows }) { return rows.map((row) => { const cells = watch[row - 5]; watch[row - 5] = []; return { row, cells }; }); },
+    async restoreWatch(saved) { for (const { row, cells } of saved) watch[row - 5] = cells; },
   };
 }
 export const DEMO_TODAY = TODAY;

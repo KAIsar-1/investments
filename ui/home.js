@@ -1,6 +1,6 @@
 // Главная: показатели, график, состав прибыли, доходность по месяцам, карта портфеля, подсказки.
 import { h, usd, signed, pct, kzt, num, tone } from './dom.js';
-import { indexAt, toDate } from '../js/calc.js';
+import { indexAt, toDate, brokersOf, forBroker, summarize } from '../js/calc.js';
 
 const MONTHS = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
 export const dateText = (serial) => toDate(serial).toLocaleDateString('ru-RU', { timeZone: 'UTC' });
@@ -9,6 +9,12 @@ const RANGES = [[31, '1 мес'], [92, '3 мес'], [366, 'Год'], [Infinity, 
 const BRAND = { NVDA: ['#76B900', '#10190A'], MSFT: ['#0067B8', '#FFFFFF'], AMD: ['#E8743B', '#1D0D04'], SPUS: ['#6A4CC2', '#FFFFFF'] };
 const SPARE = [['#0F766E', '#FFFFFF'], ['#B3123C', '#FFFFFF'], ['#0B3C68', '#FFFFFF'], ['#F2A600', '#1F1500'], ['#18A0C9', '#04161C'], ['#8A3FA0', '#FFFFFF']];
 const colorOf = (t) => (t === null ? ['#9AA3AD', '#14181F'] : BRAND[t] ?? SPARE[[...t].reduce((s, c) => s * 31 + c.charCodeAt(0) >>> 0, 7) % SPARE.length]);
+
+/** Отбор по брокеру: общий для главной, портфеля и сделок. Один брокер — выбирать не из чего. */
+export function brokerFilter({ data, state, redraw }) {
+  const names = brokersOf(data);
+  return names.length > 1 && tabs([['all', 'Все брокеры'], ...names.map((b) => [b, b])], state.broker, (broker) => { state.broker = broker; state.shown = 50; redraw(); }, 'Брокер');
+}
 
 export function tabs(list, current, pick, label) {
   return h('div', { class: 'tabs', role: 'group', 'aria-label': label }, list.map(([id, text]) => h('button', { type: 'button', class: 'tab' + (id === current ? ' on' : ''), 'aria-pressed': String(id === current), onclick: () => pick(id) }, text)));
@@ -88,6 +94,27 @@ function treemap(sum, go) {
     })) : h('p', { class: 'empty' }, 'Открытых бумаг нет.'));
 }
 
+// Цвет закреплён за местом брокера в «Настройках», поэтому не меняется от доли.
+const SLICES = ['var(--ln)', 'var(--spy)', '#18A08C', '#9A6BD6', '#C79A1B', '#9AA3AD'];
+
+/** Дуга кольца от доли a до доли b (0..1), радиус 40 вокруг центра 50,50. */
+function arc(a, b) {
+  const at = (t) => `${(50 + 40 * Math.sin(t * 2 * Math.PI)).toFixed(3)} ${(50 - 40 * Math.cos(t * 2 * Math.PI)).toFixed(3)}`;
+  return b - a > 0.9999 ? 'M50 10A40 40 0 1 1 50 90A40 40 0 1 1 50 10' : `M${at(a)}A40 40 0 ${b - a > 0.5 ? 1 : 0} 1 ${at(b)}`;
+}
+
+function brokersCard({ data, today, state, redraw }) {
+  const list = brokersOf(data).map((name, i) => { const s = summarize(forBroker(data, name), today); return { name, color: SLICES[Math.min(i, SLICES.length - 1)], value: s.value, cash: s.cash, assets: s.assets, total: s.total }; });
+  const all = list.reduce((s, b) => s + Math.max(b.assets, 0), 0), pick = (name) => { state.broker = state.broker === name ? 'all' : name; redraw(); };
+  let from = 0;
+  const slices = list.filter((b) => b.assets > 0).map((b) => { const a = from; from += b.assets / all; return h('path', { d: arc(a, from), class: state.broker !== 'all' && state.broker !== b.name ? 'off' : '', style: { stroke: b.color } }); });
+  return h('section', { class: 'card mt' }, h('h2', { class: 'gap' }, 'По брокерам'), h('div', { class: 'brokers' },
+    h('div', { class: 'donut' }, h('svg', { viewBox: '0 0 100 100', role: 'img', 'aria-label': `Активы по брокерам: ${list.map((b) => `${b.name} ${all ? num(Math.max(b.assets, 0) / all * 100, 1) : 0}%`).join(', ')}` }, slices), h('div', {}, h('small', {}, 'Всего'), h('strong', {}, usd(all)))),
+    h('div', { class: 'blist' }, list.map((b) => h('button', { type: 'button', class: state.broker === b.name ? 'on' : '', 'aria-pressed': String(state.broker === b.name), onclick: () => pick(b.name) },
+      h('i', { style: { background: b.color } }), h('span', {}, h('b', {}, b.name), h('small', {}, `бумаги ${usd(b.value)}, наличные ${usd(b.cash)}`)),
+      h('span', { class: 'r' }, h('b', {}, `${num(all ? Math.max(b.assets, 0) / all * 100 : 0, 1)}%`), h('small', { class: tone(b.total) }, `прибыль ${signed(b.total)}`)))))));
+}
+
 /** Подсказки: доля выше лимита, цель достигнута, ошибки в таблице. */
 export function alertsOf(data, sum) {
   const { limit } = data.settings, list = [];
@@ -101,15 +128,18 @@ export function alertsOf(data, sum) {
   return list;
 }
 
-export function homeScreen({ data, sum, state, redraw, go }) {
+export function homeScreen(ctx) {
+  const { data, whole, sum, state, redraw, go } = ctx, many = brokersOf(data).length > 1, cash = sum.assets ? `${num(sum.cash / sum.assets * 100, 1)}% активов` : 'нет активов';
   const tile = (name, value, note, cls) => h('div', { class: 'card' }, h('small', {}, name), h('b', { class: cls }, value), h('small', {}, note)), { rate, bench } = data.settings;
-  const parts = [['Открытые бумаги', 'рост цены с покупки', sum.parts.gain], ['Закрытые сделки', 'продажи за всё время', sum.parts.realized], ['Дивиденды', 'за всё время', sum.parts.dividends], ['Комиссии и налоги', 'по всем сделкам', -sum.parts.costs]], alerts = alertsOf(data, sum);
+  const parts = [['Открытые бумаги', 'рост цены с покупки', sum.parts.gain], ['Закрытые сделки', 'продажи за всё время', sum.parts.realized], ['Дивиденды', 'за всё время', sum.parts.dividends], ['Комиссии и налоги', 'по всем сделкам', -sum.parts.costs]], alerts = alertsOf(data, whole);
   return [
+    many && h('div', { class: 'gap' }, brokerFilter(ctx)),
     h('section', { class: 'tiles' }, tile('Всего активов', usd(sum.assets), rate ? kzt(sum.assets * rate) : 'курс не загрузился'), tile('Прибыль, всего', signed(sum.total), sum.xirr === null ? 'за всё время' : `${pct(sum.xirr)} годовых`, tone(sum.total)),
-      tile('За день', signed(sum.day), `${pct(sum.dayPct)} к вчера`, tone(sum.day)), sum.versus === null ? tile(`Против ${bench}`, '—', 'нет истории цен') : tile(`Против ${bench}`, signed(sum.versus), `те же покупки в ${bench}`, tone(sum.versus))),
+      tile('Наличные', usd(sum.cash), cash), tile('За день', signed(sum.day), `${pct(sum.dayPct)} к вчера`, tone(sum.day)), sum.versus === null ? tile(`Против ${bench}`, '—', 'нет истории цен') : tile(`Против ${bench}`, signed(sum.versus), `те же покупки в ${bench}`, tone(sum.versus))),
     h('section', { class: 'two' }, chart(sum, bench, state, redraw), h('div', { class: 'card col' }, h('h2', { class: 'gap' }, 'Из чего сложилась прибыль'),
       parts.map(([name, note, v]) => h('div', { class: 'row' }, h('span', {}, name, h('small', {}, note)), h('b', { class: tone(v) }, signed(v)))), h('div', { class: 'row sum' }, 'Итого', h('span', { class: tone(sum.total) }, signed(sum.total))))),
     h('section', { class: 'two eq' }, heat(sum), treemap(sum, go)),
+    many && brokersCard(ctx),
     h('section', { class: 'card mt' }, h('h2', {}, 'На что обратить внимание'), alerts.length ? alerts.map(([text, tag, kind]) => h('div', { class: 'row' }, h('span', {}, text), h('span', { class: `pill ${kind}` }, tag))) : h('p', { class: 'empty' }, 'Ничего срочного.')),
     sum.history.estimated.length > 0 && h('p', { class: 'note' }, h('small', {}, `История цен есть не у всех бумаг. Для ${sum.history.estimated.join(', ')} график и доходность по месяцам посчитаны приблизительно, по ценам ваших сделок. На общую прибыль это не влияет.`)),
   ];
