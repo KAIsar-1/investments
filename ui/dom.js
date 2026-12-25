@@ -19,7 +19,7 @@ const ICONS = {
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5a2 2 0 100 4 2 2 0 000-4M9 15a2 2 0 100 4 2 2 0 000-4',
 };
 export const icon = (name) => h('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, h('path', { d: ICONS[name] }));
-export const logo = () => h('svg', { class: 'logo', viewBox: '0 0 96 96', 'aria-hidden': 'true' }, h('rect', { width: 96, height: 96, rx: 22 }), h('path', { d: 'M42 23.3A27 27 0 1 0 71.4 59.2M43 53L73 23M57 23H73V39' }));
+export const logo = () => h('svg', { class: 'logo', viewBox: '0 0 96 96', 'aria-hidden': 'true' }, h('rect', { width: 96, height: 96, rx: 22 }), h('path', { d: 'M48 76V50' }), h('path', { class: 'leaf', d: 'M48 54C48 37 36 27 20 27C20 44 31 54 48 54Z' }), h('path', { class: 'leaf new', d: 'M48 46C48 30 59 20 76 20C76 36 65 46 48 46Z' }));
 
 export const num = (v, d = 2) => Math.abs(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d });
 /** Для строк «меньше нуля» учитываем округление: −0,00 не показываем. */
